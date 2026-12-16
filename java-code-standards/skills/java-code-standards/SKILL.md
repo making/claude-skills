@@ -33,7 +33,8 @@ Apply these rules every time you write or review Java code in this project.
 
 Add a static inner `Builder` class. Mark reference-type fields with `@Nullable` and leave them
 uninitialized. Validate required fields in `build()` using `Objects.requireNonNull` with an
-error message.
+error message. When the builder has required fields, prefer a **staged builder** so that a
+missing field fails at compile time (see [Staged Builder](#staged-builder) below).
 
 ```java
 public record UserResponse(String id, String name, String email, Instant createdAt) {
@@ -90,6 +91,123 @@ public record UserResponse(String id, String name, String email, Instant created
 
 }
 ```
+
+#### Staged Builder
+
+When a builder has fields that must be set, use a staged builder so that omitting a required
+field is a compile error instead of a runtime failure. Expose one public interface per stage,
+return the next stage from each setter, and keep the implementation class private. The last
+stage exposes `build()`.
+
+Apply this whenever omitting a field would otherwise compile and fail at runtime, such as:
+
+- required fields without default values
+- fields that must be set in a fixed order
+- fields whose unset value would silently fall back to `0`, `false`, or `null`
+
+Required reference fields may stay `@Nullable` inside the private implementation when
+`build()` validates them (for example with YAVI or `Objects.requireNonNull`). Fields with
+defaults may remain optional by offering `build()` on the current stage; if the builder is
+only used programmatically with all fields present, require them in order as well.
+
+```java
+public record UserResponse(String id, String name, String email, Instant createdAt) {
+
+    public static IdStage builder() {
+        return new Builder();
+    }
+
+    /** First stage; requires the ID. */
+    public interface IdStage {
+
+        NameStage id(String id);
+
+    }
+
+    /** Second stage; requires the name. */
+    public interface NameStage {
+
+        EmailStage name(String name);
+
+    }
+
+    /** Third stage; requires the email. */
+    public interface EmailStage {
+
+        CreatedAtStage email(String email);
+
+    }
+
+    /** Fourth stage; requires the creation timestamp. */
+    public interface CreatedAtStage {
+
+        BuildStage createdAt(Instant createdAt);
+
+    }
+
+    /** Final stage. */
+    public interface BuildStage {
+
+        UserResponse build();
+
+    }
+
+    private static final class Builder implements IdStage, NameStage, EmailStage, CreatedAtStage, BuildStage {
+
+        @Nullable
+        private String id;
+
+        @Nullable
+        private String name;
+
+        @Nullable
+        private String email;
+
+        @Nullable
+        private Instant createdAt;
+
+        private Builder() {
+        }
+
+        @Override
+        public NameStage id(String id) {
+            this.id = id;
+            return this;
+        }
+
+        @Override
+        public EmailStage name(String name) {
+            this.name = name;
+            return this;
+        }
+
+        @Override
+        public CreatedAtStage email(String email) {
+            this.email = email;
+            return this;
+        }
+
+        @Override
+        public BuildStage createdAt(Instant createdAt) {
+            this.createdAt = createdAt;
+            return this;
+        }
+
+        @Override
+        public UserResponse build() {
+            return new UserResponse(Objects.requireNonNull(this.id, "id is required"),
+                    Objects.requireNonNull(this.name, "name is required"),
+                    Objects.requireNonNull(this.email, "email is required"),
+                    Objects.requireNonNull(this.createdAt, "createdAt is required"));
+        }
+
+    }
+
+}
+```
+
+The call site states the required fields up front:
+`UserResponse.builder().id(id).name(name).email(email).createdAt(createdAt).build()`.
 
 #### Methods with > 2 parameters
 
@@ -261,6 +379,7 @@ class PackageCycleArchTest {
 ## Quick Checklist
 
 - [ ] Builder pattern used when constructor/method args > 2
+- [ ] Staged builder used when a builder has required fields
 - [ ] All Javadoc and comments written in English
 - [ ] Spring Java Format plugin present in `pom.xml`
 - [ ] No `var` anywhere in the code
